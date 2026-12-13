@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>현장 GPS 위치 확인 및 미션 테스트</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --text: #f8fafc;
+      --sub: #94a3b8;
+      --accent: #38bdf8;
+      --success: #22c55e;
+      --danger: #ef4444;
+      --border: #334155;
+    }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
+    body {
+      margin: 0; padding: 16px;
+      background: var(--bg); color: var(--text);
+      display: flex; justify-content: center;
+    }
+    .container { width: 100%; max-width: 480px; display: flex; flex-direction: column; gap: 16px; }
+    h1 { font-size: 1.25rem; margin: 4px 0; text-align: center; }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 16px; padding: 18px;
+    }
+    .status-badge {
+      display: inline-block; padding: 4px 10px; border-radius: 999px;
+      font-size: 0.8rem; font-weight: 600; margin-bottom: 12px;
+      background: rgba(56, 189, 248, 0.15); color: var(--accent);
+    }
+    .status-badge.error { background: rgba(239, 68, 68, 0.15); color: var(--danger); }
+    .coord-box {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px;
+    }
+    .coord-item {
+      background: #0f172a; padding: 12px; border-radius: 12px; border: 1px solid var(--border);
+    }
+    .coord-label { font-size: 0.75rem; color: var(--sub); margin-bottom: 4px; }
+    .coord-val { font-size: 1.15rem; font-weight: 700; font-variant-numeric: tabular-nums; word-break: break-all; }
+    .meta { font-size: 0.8rem; color: var(--sub); margin-bottom: 14px; }
+    button {
+      width: 100%; padding: 13px; border: none; border-radius: 12px;
+      font-size: 0.95rem; font-weight: 700; cursor: pointer;
+      transition: opacity 0.15s;
+    }
+    button:active { opacity: 0.8; }
+    .btn-primary { background: var(--accent); color: #0f172a; }
+    .btn-secondary { background: #334155; color: var(--text); margin-top: 8px; }
+    .btn-success { background: var(--success); color: #052e16; margin-top: 8px; }
+    label { display: block; font-size: 0.82rem; color: var(--sub); margin: 10px 0 4px; }
+    input, select {
+      width: 100%; padding: 11px; border-radius: 10px;
+      border: 1px solid var(--border); background: #0f172a;
+      color: var(--text); font-size: 0.95rem;
+    }
+    .result-box {
+      margin-top: 14px; padding: 16px; border-radius: 12px; text-align: center;
+      background: #0f172a; border: 1px solid var(--border);
+    }
+    .result-box.arrived {
+      background: rgba(34, 197, 94, 0.18);
+      border-color: var(--success);
+    }
+    .dist-num { font-size: 1.8rem; font-weight: 800; margin: 4px 0; }
+    .toast {
+      position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
+      background: #38bdf8; color: #0f172a; padding: 10px 18px;
+      border-radius: 999px; font-weight: 700; font-size: 0.85rem;
+      opacity: 0; pointer-events: none; transition: opacity 0.2s;
+    }
+    .toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>📍 방탈출 GPS 위치 확인기</h1>
+
+    <!-- 현재 위치 카드 -->
+    <div class="card">
+      <div id="statusBadge" class="status-badge">GPS 신호 수신 중...</div>
+      <div class="coord-box">
+        <div class="coord-item">
+          <div class="coord-label">현재 위도 (Latitude)</div>
+          <div id="latVal" class="coord-val">-</div>
+        </div>
+        <div class="coord-item">
+          <div class="coord-label">현재 경도 (Longitude)</div>
+          <div id="lngVal" class="coord-val">-</div>
+        </div>
+      </div>
+      <div id="metaInfo" class="meta">정확도: 측정 대기 중</div>
+      <button class="btn-primary" onclick="copyCoords()">현재 위도·경도 복사하기</button>
+      <button class="btn-secondary" onclick="setCurrentAsTarget()">이 위치를 목표 지점으로 바로 등록</button>
+    </div>
+
+    <!-- 목표 지점 도달 판정 테스트 카드 -->
+    <div class="card">
+      <strong style="font-size: 1rem;">🎯 목표 지점 도달 판정 테스트</strong>
+      <label for="targetLat">목표 위도</label>
+      <input id="targetLat" type="number" step="any" placeholder="예: 37.256123" oninput="updateDistance()" />
+
+      <label for="targetLng">목표 경도</label>
+      <input id="targetLng" type="number" step="any" placeholder="예: 127.028456" oninput="updateDistance()" />
+
+      <label for="radiusSelect">성공 판정 반경 (오차 허용 범위)</label>
+      <select id="radiusSelect" onchange="updateDistance()">
+        <option value="10">10m 이내 (정밀 위치)</option>
+        <option value="15" selected>15m 이내 (야외 추천)</option>
+        <option value="20">20m 이내 (건물 주변/운동장)</option>
+        <option value="30">30m 이내 (넓은 구역)</option>
+        <option value="50">50m 이내</option>
+      </select>
+
+      <div id="resultBox" class="result-box">
+        <div style="font-size: 0.82rem; color: var(--sub);">목표 지점까지 남은 거리</div>
+        <div id="distText" class="dist-num">- m</div>
+        <div id="judgeText" style="font-size: 0.9rem; color: var(--sub);">목표 좌표를 입력하면 실시간 판정이 시작됩니다.</div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast">클립보드에 복사되었습니다!</div>
+
+  <script>
+    let currentLat = null;
+    let currentLng = null;
+
+    const statusBadge = document.getElementById("statusBadge");
+    const latVal = document.getElementById("latVal");
+    const lngVal = document.getElementById("lngVal");
+    const metaInfo = document.getElementById("metaInfo");
+    const targetLatInput = document.getElementById("targetLat");
+    const targetLngInput = document.getElementById("targetLng");
+    const radiusSelect = document.getElementById("radiusSelect");
+    const resultBox = document.getElementById("resultBox");
+    const distText = document.getElementById("distText");
+    const judgeText = document.getElementById("judgeText");
+
+    function startTracking() {
+      if (!("geolocation" in navigator)) {
+        statusBadge.textContent = "이 브라우저는 GPS를 지원하지 않습니다";
+        statusBadge.classList.add("error");
+        return;
+      }
+
+      navigator.geolocation.watchPosition(
+        (pos) => {
+          currentLat = pos.coords.latitude;
+          currentLng = pos.coords.longitude;
+          const acc = Math.round(pos.coords.accuracy);
+
+          statusBadge.textContent = "● 실시간 GPS 연결됨";
+          statusBadge.classList.remove("error");
+          latVal.textContent = currentLat.toFixed(6);
+          lngVal.textContent = currentLng.toFixed(6);
+          metaInfo.textContent = `GPS 오차 반경: 약 ±${acc}m · 자동 갱신 중`;
+
+          updateDistance();
+        },
+        (err) => {
+          statusBadge.classList.add("error");
+          if (err.code === 1) {
+            statusBadge.textContent = "위치 권한이 거부됨 (브라우저 설정 확인)";
+          } else if (err.code === 2) {
+            statusBadge.textContent = "GPS 신호를 찾을 수 없음";
+          } else {
+            statusBadge.textContent = "위치 확인 시간 초과";
+          }
+        },
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 }
+      );
+    }
+
+    function getDistanceMeters(lat1, lon1, lat2, lon2) {
+      const R = 6371000;
+      const toRad = (deg) => (deg * Math.PI) / 180;
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+        Math.sin(dLon / 2) * Math.sin(dLon / 2);
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      return R * c;
+    }
+
+    function updateDistance() {
+      const tLat = parseFloat(targetLatInput.value);
+      const tLng = parseFloat(targetLngInput.value);
+      const radius = parseFloat(radiusSelect.value);
+
+      if (currentLat === null || isNaN(tLat) || isNaN(tLng)) {
+        distText.textContent = "- m";
+        resultBox.classList.remove("arrived");
+        return;
+      }
+
+      const dist = getDistanceMeters(currentLat, currentLng, tLat, tLng);
+      distText.textContent = `${dist.toFixed(1)} m`;
+
+      if (dist <= radius) {
+        resultBox.classList.add("arrived");
+        judgeText.innerHTML = `<strong style="color:#22c55e;">🎉 목표 지점 도달 성공! (반경 ${radius}m 이내)</strong>`;
+      } else {
+        resultBox.classList.remove("arrived");
+        judgeText.textContent = `성공까지 약 ${(dist - radius).toFixed(1)}m 더 이동하세요.`;
+      }
+    }
+
+    function copyCoords() {
+      if (currentLat === null) return;
+      const text = `${currentLat.toFixed(6)}, ${currentLng.toFixed(6)}`;
+      navigator.clipboard.writeText(text).then(() => showToast(`복사 완료: ${text}`));
+    }
+
+    function setCurrentAsTarget() {
+      if (currentLat === null) return;
+      targetLatInput.value = currentLat.toFixed(6);
+      targetLngInput.value = currentLng.toFixed(6);
+      updateDistance();
+      showToast("현재 위치를 목표 지점으로 등록했습니다.");
+    }
+
+    function showToast(msg) {
+      const toast = document.getElementById("toast");
+      toast.textContent = msg;
+      toast.classList.add("show");
+      setTimeout(() => toast.classList.remove("show"), 2200);
+    }
+
+    startTracking();
+  </script>
+</body>
+</html>
